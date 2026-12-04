@@ -5,7 +5,7 @@ services:
     environment:
       LAKE_ROOT: /lake
       RUST_LOG: info
-      DATABASE_URL: ${DATABASE_URL:-postgresql://iris:dev_only_change_me@postgres:5432/iris}
+      DATABASE_URL: ${DATABASE_URL}
     volumes:
       - lake-data:/lake
     init: true
@@ -16,18 +16,40 @@ services:
 
   postgres:
     image: postgres:17.2-bookworm
-    profiles: ["gold"]
+    profiles: ["gold", "dashboard"]
     environment:
       POSTGRES_DB: iris
       POSTGRES_USER: iris
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev_only_change_me}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      API_DB_PASSWORD: ${API_DB_PASSWORD}
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/010_api_reader.sh:/docker-entrypoint-initdb.d/010_api_reader.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U iris -d iris"]
       interval: 5s
       timeout: 3s
       retries: 12
+
+  api:
+    build: .
+    image: iris-v0.1:local
+    profiles: ["dashboard"]
+    environment:
+      API_DATABASE_URL: ${API_DATABASE_URL}
+      API_BIND: 0.0.0.0:3000
+    command: ["api", "serve"]
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
 
 volumes:
   lake-data:

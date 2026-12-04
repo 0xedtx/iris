@@ -59,3 +59,34 @@ impl LakeLayout {
             .join(self.publication.to_string())
     }
 }
+
+#[derive(Debug, Clone)]
+pub struct CagedLayout {
+    root: PathBuf,
+    competence: crate::config::Publication,
+}
+
+impl CagedLayout {
+    pub fn new(root: impl Into<PathBuf>, competence: crate::config::Publication) -> Self {
+        Self {
+            root: root.into(),
+            competence,
+        }
+    }
+
+    pub fn initialize(&self) -> Result<()> {
+        let path = self.bronze_dir();
+        std::fs::create_dir_all(&path)
+            .with_context(|| format!("creating Caged lake directory {}", path.display()))
+    }
+
+    pub fn catalog_path(&self) -> PathBuf {
+        self.root.join("catalog.sqlite")
+    }
+
+    pub fn bronze_dir(&self) -> PathBuf {
+        self.root
+            .join("bronze/caged")
+            .join(self.competence.to_string())
+    }
+}

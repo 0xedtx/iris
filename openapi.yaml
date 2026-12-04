@@ -1,0 +1,394 @@
+openapi: 3.1.0
+info:
+  title: Íris Gold Read API
+  version: 1.0.0
+  description: >-
+    Read-only access to published CNPJ active-establishment Gold aggregates.
+    Responses never contain establishment-level identifiers or contact data.
+servers:
+  - url: http://localhost:3000
+paths:
+  /healthz:
+    get:
+      summary: Check API and PostgreSQL availability
+      responses:
+        '200':
+          description: API and database are available
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/publications/active:
+    get:
+      summary: Return the most recently activated CNPJ Gold publication
+      responses:
+        '200':
+          description: Active publication and source metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Publication'
+        '404':
+          $ref: '#/components/responses/PublicationNotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/filters:
+    get:
+      summary: Return filter values available in a published Gold run
+      parameters:
+        - $ref: '#/components/parameters/Publication'
+        - $ref: '#/components/parameters/Uf'
+        - $ref: '#/components/parameters/Municipio'
+        - $ref: '#/components/parameters/CnaeSection'
+        - $ref: '#/components/parameters/CnaeDivision'
+        - $ref: '#/components/parameters/Cnae'
+        - $ref: '#/components/parameters/Natureza'
+      responses:
+        '200':
+          description: Available values; arrays can be empty when Gold lacks coverage
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FiltersResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '404':
+          $ref: '#/components/responses/PublicationNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/establishments/distribution:
+    get:
+      summary: Aggregate active establishments by one supported dimension
+      parameters:
+        - $ref: '#/components/parameters/Publication'
+        - name: group_by
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [uf, municipio, cnae_section, cnae_division, cnae, natureza_juridica]
+        - $ref: '#/components/parameters/Uf'
+        - $ref: '#/components/parameters/Municipio'
+        - $ref: '#/components/parameters/CnaeSection'
+        - $ref: '#/components/parameters/CnaeDivision'
+        - $ref: '#/components/parameters/Cnae'
+        - $ref: '#/components/parameters/Natureza'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Aggregated distribution, including reference and coverage metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DistributionResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '404':
+          $ref: '#/components/responses/PublicationNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/establishments/table:
+    get:
+      summary: Return paginated aggregate Gold rows; no individual establishment data
+      parameters:
+        - $ref: '#/components/parameters/Publication'
+        - $ref: '#/components/parameters/Uf'
+        - $ref: '#/components/parameters/Municipio'
+        - $ref: '#/components/parameters/CnaeSection'
+        - $ref: '#/components/parameters/CnaeDivision'
+        - $ref: '#/components/parameters/Cnae'
+        - $ref: '#/components/parameters/Natureza'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+        - name: order_by
+          in: query
+          schema:
+            type: string
+            default: active_establishments
+            enum: [active_establishments, uf, municipio, cnae, natureza_juridica]
+        - name: order
+          in: query
+          schema:
+            type: string
+            default: desc
+            enum: [asc, desc]
+      responses:
+        '200':
+          description: Paginated grouped facts and publication metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TableResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '404':
+          $ref: '#/components/responses/PublicationNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/metadata:
+    get:
+      summary: Describe the selected Gold run, measure, dimensions and coverage
+      parameters:
+        - $ref: '#/components/parameters/Publication'
+      responses:
+        '200':
+          description: Dataset definition and coverage metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Metadata'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '404':
+          $ref: '#/components/responses/PublicationNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+components:
+  parameters:
+    Publication:
+      name: publication
+      in: query
+      description: Published YYYY-MM reference; omitted selects the latest activated run.
+      schema:
+        type: string
+        pattern: '^\d{4}-(0[1-9]|1[0-2])$'
+    Uf:
+      name: uf
+      in: query
+      schema:
+        type: string
+        enum: [AL, BA, CE, MA, PB, PE, PI, RN, SE]
+    Municipio:
+      name: municipio
+      in: query
+      description: Receita Federal municipality code currently stored in Gold.
+      schema:
+        type: string
+    CnaeSection:
+      name: cnae_section
+      in: query
+      schema:
+        type: string
+        maxLength: 1
+    CnaeDivision:
+      name: cnae_division
+      in: query
+      schema:
+        type: string
+        pattern: '^\d{2}$'
+    Cnae:
+      name: cnae
+      in: query
+      schema:
+        type: string
+        pattern: '^\d{7}$'
+    Natureza:
+      name: natureza_juridica
+      in: query
+      schema:
+        type: string
+        pattern: '^\d{4}$'
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 100
+    Offset:
+      name: offset
+      in: query
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+  schemas:
+    Publication:
+      type: object
+      required: [publication, dataset, status, gold_run_id, source, universe, published_at, schema_version, row_count, coverage]
+      properties:
+        publication: { type: string }
+        dataset: { type: string, const: cnpj_active_establishments }
+        status: { type: string, const: published }
+        gold_run_id: { type: string }
+        source: { type: string }
+        universe: { type: string }
+        published_at: { type: string, format: date-time }
+        schema_version: { type: string }
+        row_count: { type: integer }
+        coverage: { $ref: '#/components/schemas/Coverage' }
+    Coverage:
+      type: object
+      required: [region, total_rows, municipality_mapping, cnae_section, cnae_division]
+      properties:
+        region: { type: string }
+        total_rows: { type: integer }
+        municipality_mapping: { $ref: '#/components/schemas/CoverageStatus' }
+        cnae_section: { $ref: '#/components/schemas/CoverageStatus' }
+        cnae_division: { $ref: '#/components/schemas/CoverageStatus' }
+    CoverageStatus:
+      type: object
+      required: [status, mapped_rows, unmapped_rows]
+      properties:
+        status: { type: string, enum: [complete, partial, unavailable] }
+        mapped_rows: { type: integer }
+        unmapped_rows: { type: integer }
+    Meta:
+      type: object
+      required: [publication, source, universe, published_at, generated_at, gold_run_id, schema_version, coverage, filters_applied]
+      properties:
+        publication: { type: string }
+        source: { type: string }
+        universe: { type: string }
+        published_at: { type: string, format: date-time }
+        generated_at: { type: string, format: date-time }
+        gold_run_id: { type: string }
+        schema_version: { type: string }
+        coverage: { $ref: '#/components/schemas/Coverage' }
+        filters_applied: { $ref: '#/components/schemas/AppliedFilters' }
+    AppliedFilters:
+      type: object
+      properties:
+        uf: { type: [string, 'null'] }
+        municipio: { type: [string, 'null'] }
+        cnae_section: { type: [string, 'null'] }
+        cnae_division: { type: [string, 'null'] }
+        cnae: { type: [string, 'null'] }
+        natureza_juridica: { type: [string, 'null'] }
+    Page:
+      type: object
+      required: [limit, offset, next_offset]
+      properties:
+        limit: { type: integer }
+        offset: { type: integer }
+        next_offset: { type: [integer, 'null'] }
+    DistributionRow:
+      type: object
+      required: [code, description, active_establishments, mapped, mapping_status]
+      properties:
+        code: { type: string }
+        description: { type: [string, 'null'] }
+        active_establishments: { type: integer }
+        mapped: { type: [boolean, 'null'] }
+        mapping_status: { type: [string, 'null'] }
+    FilterOption:
+      type: object
+      required: [code, description, mapping_status]
+      properties:
+        code: { type: string }
+        description: { type: [string, 'null'] }
+        mapping_status: { type: [string, 'null'] }
+    EstablishmentRow:
+      type: object
+      required: [uf, municipio_rfb, municipio_ibge, municipality_mapping_status, cnae_section, cnae_division, cnae, cnae_description, natureza_juridica, natureza_description, active_establishments]
+      properties:
+        uf: { type: string }
+        municipio_rfb: { type: string }
+        municipio_ibge: { type: [string, 'null'] }
+        municipality_mapping_status: { type: string }
+        cnae_section: { type: [string, 'null'] }
+        cnae_division: { type: [string, 'null'] }
+        cnae: { type: string }
+        cnae_description: { type: [string, 'null'] }
+        natureza_juridica: { type: string }
+        natureza_description: { type: [string, 'null'] }
+        active_establishments: { type: integer }
+    Dimension:
+      type: object
+      required: [name, available, description_available]
+      properties:
+        name: { type: string }
+        available: { type: boolean }
+        description_available: { type: boolean }
+    FiltersResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          properties:
+            uf: { type: array, items: { $ref: '#/components/schemas/FilterOption' } }
+            municipio: { type: array, items: { $ref: '#/components/schemas/FilterOption' } }
+            cnae_section: { type: array, items: { $ref: '#/components/schemas/FilterOption' } }
+            cnae_division: { type: array, items: { $ref: '#/components/schemas/FilterOption' } }
+            cnae: { type: array, items: { $ref: '#/components/schemas/FilterOption' } }
+            natureza_juridica: { type: array, items: { $ref: '#/components/schemas/FilterOption' } }
+        meta: { $ref: '#/components/schemas/Meta' }
+    DistributionResponse:
+      type: object
+      required: [data, meta, page]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/DistributionRow' } }
+        meta: { $ref: '#/components/schemas/Meta' }
+        page: { $ref: '#/components/schemas/Page' }
+    TableResponse:
+      type: object
+      required: [data, meta, page]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/EstablishmentRow' } }
+        meta: { $ref: '#/components/schemas/Meta' }
+        page: { $ref: '#/components/schemas/Page' }
+    Metadata:
+      type: object
+      required: [api_version, dataset, measure, source, universe, publication, published_at, gold_run_id, schema_version, row_count, dimensions, coverage]
+      properties:
+        api_version: { type: string }
+        dataset: { type: string }
+        measure: { type: string }
+        source: { type: string }
+        universe: { type: string }
+        publication: { type: string }
+        published_at: { type: string, format: date-time }
+        gold_run_id: { type: string }
+        schema_version: { type: string }
+        row_count: { type: integer }
+        dimensions: { type: array, items: { $ref: '#/components/schemas/Dimension' } }
+        coverage: { $ref: '#/components/schemas/Coverage' }
+    ApiError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            request_id: { type: string }
+  responses:
+    InvalidRequest:
+      description: Invalid filter, pagination, grouping, or ordering parameter
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    PublicationNotFound:
+      description: No published Gold run is available for the requested publication
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    ServiceUnavailable:
+      description: PostgreSQL is unavailable or a query timed out
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    RateLimited:
+      description: Too many concurrent database requests
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
