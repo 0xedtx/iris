@@ -40,6 +40,23 @@ pub fn open(path: &Path) -> Result<Connection> {
             PRIMARY KEY(publication, filename, sha256), UNIQUE(relative_path));",
     )?;
     connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS caged_artifact (
+            competence TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('microdata','layout','official_table','instruction')),
+            original_name TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            relative_path TEXT NOT NULL,
+            source_url TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            acquired_at TEXT NOT NULL,
+            layout_version TEXT,
+            integrity_state TEXT NOT NULL DEFAULT 'sha256_verified',
+            adjustment_state TEXT NOT NULL DEFAULT 'unknown',
+            PRIMARY KEY(competence, kind, original_name, sha256),
+            UNIQUE(relative_path)
+        );",
+    )?;
+    connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS comparison_run (
             comparison_run_id TEXT PRIMARY KEY,
             base_period TEXT NOT NULL,
@@ -58,6 +75,39 @@ pub fn open(path: &Path) -> Result<Connection> {
         );",
     )?;
     Ok(connection)
+}
+
+pub fn record_caged_artifact(
+    connection: &Connection,
+    competence: &str,
+    kind: &str,
+    original_name: &str,
+    sha256: &str,
+    relative_path: &str,
+    source_url: &str,
+    size_bytes: u64,
+    acquired_at: &str,
+    layout_version: Option<&str>,
+) -> Result<()> {
+    connection.execute(
+        "INSERT INTO caged_artifact (
+            competence, kind, original_name, sha256, relative_path,
+            source_url, size_bytes, acquired_at, layout_version
+        ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+        ON CONFLICT(competence, kind, original_name, sha256) DO NOTHING",
+        params![
+            competence,
+            kind,
+            original_name,
+            sha256,
+            relative_path,
+            source_url,
+            size_bytes,
+            acquired_at,
+            layout_version,
+        ],
+    )?;
+    Ok(())
 }
 
 pub fn record_comparison_run(connection: &Connection, run: &ComparisonRunRecord<'_>) -> Result<()> {
