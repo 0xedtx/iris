@@ -144,7 +144,7 @@ pub fn run(publication: &str, lake: &Path, transform_version: &str) -> Result<()
         for (idx, record) in reader.records().enumerate() {
             report.establishments_read += 1;
             let record_number = idx as u64 + 1;
-            if record_number % PROGRESS_INTERVAL == 0 {
+            if record_number.is_multiple_of(PROGRESS_INTERVAL) {
                 info!(
                     event = "silver_cnpj_file_progress",
                     publication,
@@ -242,7 +242,7 @@ pub fn run(publication: &str, lake: &Path, transform_version: &str) -> Result<()
             .from_reader(decoder);
         for (idx, record) in reader.records().enumerate() {
             records_processed += 1;
-            if records_processed % PROGRESS_INTERVAL == 0 {
+            if records_processed.is_multiple_of(PROGRESS_INTERVAL) {
                 info!(
                     event = "silver_cnpj_file_progress",
                     publication,
@@ -324,7 +324,7 @@ pub fn run(publication: &str, lake: &Path, transform_version: &str) -> Result<()
             std::collections::HashMap::new();
         for (idx, record) in reader.records().enumerate() {
             records_processed += 1;
-            if records_processed % PROGRESS_INTERVAL == 0 {
+            if records_processed.is_multiple_of(PROGRESS_INTERVAL) {
                 info!(
                     event = "silver_cnpj_file_progress",
                     publication,
