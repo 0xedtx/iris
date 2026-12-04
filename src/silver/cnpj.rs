@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, fs::File, path::Path, sync::Arc};
+use std::{collections::BTreeSet, fs::File, path::Path, sync::Arc, time::Instant};
 
 use anyhow::{Context, Result, bail};
 use arrow_array::{ArrayRef, RecordBatch, StringArray};
@@ -10,6 +10,7 @@ use parquet::{arrow::ArrowWriter, basic::Compression, file::properties::WriterPr
 use rusqlite::{Connection, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use tracing::info;
 use zip::ZipArchive;
 
 const NE_STATES: [&str; 9] = ["AL", "BA", "CE", "MA", "PB", "PE", "PI", "RN", "SE"];
@@ -17,6 +18,7 @@ const ESTABLISHMENT_COLUMNS: usize = 30;
 const COMPANY_COLUMNS: usize = 7;
 const COMPANY_NATUREZA_INDEX: usize = 2;
 const COMPANY_PORTE_INDEX: usize = 5;
+const PROGRESS_INTERVAL: u64 = 250_000;
 
 #[derive(Debug, Serialize)]
 struct Reject {
@@ -76,6 +78,15 @@ pub fn run(publication: &str, lake: &Path, transform_version: &str) -> Result<()
     }
 
     let run_id = Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+    let started = Instant::now();
+    info!(
+        event = "silver_cnpj_ingestion_started",
+        publication,
+        silver_run_id = run_id,
+        transform_version,
+        establishment_files = establishments.len(),
+        company_files = companies.len()
+    );
     let staging = lake
         .join("staging/silver/cnpj")
         .join(publication)
@@ -106,6 +117,18 @@ pub fn run(publication: &str, lake: &Path, transform_version: &str) -> Result<()
     };
     let mut root_set = BTreeSet::new();
     for path in &establishments {
+        let file_started = Instant::now();
+        let file = file_name(path);
+        let records_before = report.establishments_read;
+        let rejected_before = report.establishments_rejected;
+        let ne_before = report.establishments_ne;
+        info!(
+            event = "silver_cnpj_file_started",
+            publication,
+            silver_run_id = run_id,
+            stage = "establishment_validation",
+            file
+        );
         let sha = hash_file(path)?;
         let mut archive = ZipArchive::new(File::open(path)?)?;
         ensure_single_entry(&archive, path)?;
@@ -121,6 +144,16 @@ pub fn run(publication: &str, lake: &Path, transform_version: &str) -> Result<()
         for (idx, record) in reader.records().enumerate() {
             report.establishments_read += 1;
             let record_number = idx as u64 + 1;
+            if record_number.is_multiple_of(PROGRESS_INTERVAL) {
+                info!(
+                    event = "silver_cnpj_file_progress",
+                    publication,
+                    silver_run_id = run_id,
+                    stage = "establishment_validation",
+                    file,
+                    records_processed = record_number
+                );
+            }
             let record = match record {
                 Ok(r) if r.len() == ESTABLISHMENT_COLUMNS => r,
                 Ok(_) => {
@@ -168,11 +201,33 @@ pub fn run(publication: &str, lake: &Path, transform_version: &str) -> Result<()
             report.establishments_ne += 1;
         }
         report.input_files += 1;
+        info!(
+            event = "silver_cnpj_file_completed",
+            publication,
+            silver_run_id = run_id,
+            stage = "establishment_validation",
+            file,
+            sha256 = sha,
+            records = report.establishments_read - records_before,
+            ne_records = report.establishments_ne - ne_before,
+            rejected_records = report.establishments_rejected - rejected_before,
+            elapsed_ms = file_started.elapsed().as_millis() as u64
+        );
     }
     report.roots_ne = root_set.len();
 
     let mut matched = BTreeSet::new();
     for path in &companies {
+        let file_started = Instant::now();
+        let file = file_name(path);
+        let mut records_processed = 0u64;
+        info!(
+            event = "silver_cnpj_file_started",
+            publication,
+            silver_run_id = run_id,
+            stage = "company_matching",
+            file
+        );
         let sha = hash_file(path)?;
         let mut archive = ZipArchive::new(File::open(path)?)?;
         ensure_single_entry(&archive, path)?;
@@ -186,6 +241,17 @@ pub fn run(publication: &str, lake: &Path, transform_version: &str) -> Result<()
             .flexible(true)
             .from_reader(decoder);
         for (idx, record) in reader.records().enumerate() {
+            records_processed += 1;
+            if records_processed.is_multiple_of(PROGRESS_INTERVAL) {
+                info!(
+                    event = "silver_cnpj_file_progress",
+                    publication,
+                    silver_run_id = run_id,
+                    stage = "company_matching",
+                    file,
+                    records_processed
+                );
+            }
             let record =
                 record.with_context(|| format!("parsing {} record {}", path.display(), idx + 1))?;
             if record.len() != COMPANY_COLUMNS {
@@ -208,6 +274,16 @@ pub fn run(publication: &str, lake: &Path, transform_version: &str) -> Result<()
             }
         }
         report.input_files += 1;
+        info!(
+            event = "silver_cnpj_file_completed",
+            publication,
+            silver_run_id = run_id,
+            stage = "company_matching",
+            file,
+            sha256 = sha,
+            records = records_processed,
+            elapsed_ms = file_started.elapsed().as_millis() as u64
+        );
     }
     report.companies_matched = matched.len();
     report.companies_missing = root_set.len().saturating_sub(matched.len());
@@ -222,6 +298,17 @@ pub fn run(publication: &str, lake: &Path, transform_version: &str) -> Result<()
     let schema = Arc::new(output_schema());
     let mut writers = std::collections::HashMap::new();
     for path in &establishments {
+        let file_started = Instant::now();
+        let file = file_name(path);
+        let mut records_processed = 0u64;
+        let mut projected_rows = 0u64;
+        info!(
+            event = "silver_cnpj_file_started",
+            publication,
+            silver_run_id = run_id,
+            stage = "regional_projection",
+            file
+        );
         let sha = hash_file(path)?;
         let mut archive = ZipArchive::new(File::open(path)?)?;
         let entry = archive.by_index(0)?;
@@ -236,6 +323,18 @@ pub fn run(publication: &str, lake: &Path, transform_version: &str) -> Result<()
         let mut batches: std::collections::HashMap<String, Vec<Vec<String>>> =
             std::collections::HashMap::new();
         for (idx, record) in reader.records().enumerate() {
+            records_processed += 1;
+            if records_processed.is_multiple_of(PROGRESS_INTERVAL) {
+                info!(
+                    event = "silver_cnpj_file_progress",
+                    publication,
+                    silver_run_id = run_id,
+                    stage = "regional_projection",
+                    file,
+                    records_processed,
+                    projected_rows
+                );
+            }
             let record =
                 record.with_context(|| format!("parsing {} record {}", path.display(), idx + 1))?;
             if record.len() != ESTABLISHMENT_COLUMNS {
@@ -283,6 +382,7 @@ pub fn run(publication: &str, lake: &Path, transform_version: &str) -> Result<()
                 transform_version.into(),
             ];
             batches.entry(uf.into()).or_default().push(row);
+            projected_rows += 1;
         }
         for (uf, rows) in batches {
             if !writers.contains_key(&uf) {
@@ -292,6 +392,17 @@ pub fn run(publication: &str, lake: &Path, transform_version: &str) -> Result<()
                 write_rows(writer, &schema, rows)?;
             }
         }
+        info!(
+            event = "silver_cnpj_file_completed",
+            publication,
+            silver_run_id = run_id,
+            stage = "regional_projection",
+            file,
+            sha256 = sha,
+            records = records_processed,
+            projected_rows,
+            elapsed_ms = file_started.elapsed().as_millis() as u64
+        );
     }
     let destination = lake
         .join("silver/cnpj")
@@ -347,13 +458,21 @@ pub fn run(publication: &str, lake: &Path, transform_version: &str) -> Result<()
         .join(format!("{run_id}.json"));
     std::fs::create_dir_all(report_path.parent().unwrap())?;
     std::fs::write(&report_path, serde_json::to_vec_pretty(&report)?)?;
-    println!(
-        "Silver {}: {} establishments, {} roots, {} Parquet files; report {}",
-        report.status,
-        report.establishments_ne,
-        report.roots_ne,
-        report.outputs.len(),
-        report_path.display()
+    info!(
+        event = "silver_cnpj_ingestion_completed",
+        publication,
+        silver_run_id = run_id,
+        status = report.status,
+        input_files = report.input_files,
+        establishments_read = report.establishments_read,
+        establishments_ne = report.establishments_ne,
+        establishments_rejected = report.establishments_rejected,
+        roots_ne = report.roots_ne,
+        companies_matched = report.companies_matched,
+        parquet_rows = report.parquet_rows,
+        parquet_files = report.outputs.len(),
+        report_path = %report_path.display(),
+        elapsed_ms = started.elapsed().as_millis() as u64
     );
     Ok(())
 }

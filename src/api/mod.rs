@@ -10,6 +10,7 @@ use std::{env, net::SocketAddr, sync::Arc};
 use anyhow::{Context, Result};
 use axum::{Router, routing::get};
 use tokio::sync::Semaphore;
+use tracing::info;
 
 const DATASET: &str = "cnpj_active_establishments";
 const MAX_LIMIT: i64 = 500;
@@ -56,7 +57,7 @@ pub fn serve() -> Result<()> {
         .build()?;
     runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind(address).await?;
-        println!("API listening on {address}");
+        info!(event = "api_listening", %address);
         axum::serve(listener, router).await?;
         Ok::<_, anyhow::Error>(())
     })

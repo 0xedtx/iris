@@ -38,6 +38,7 @@ services:
     environment:
       API_DATABASE_URL: ${API_DATABASE_URL}
       API_BIND: 0.0.0.0:3000
+      RUST_LOG: info
     command: ["api", "serve"]
     ports:
       - "127.0.0.1:3000:3000"

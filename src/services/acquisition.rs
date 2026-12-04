@@ -6,6 +6,8 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use reqwest::blocking::{Client, Response};
+use std::time::Instant;
+use tracing::{info, warn};
 
 use crate::{
     domain::{RemoteResource, ResourceName},
@@ -39,13 +41,21 @@ pub fn download(
     let client = Client::builder()
         .timeout(std::time::Duration::from_secs(900))
         .build()?;
+    let started = Instant::now();
+    info!(
+        event = "cnpj_download_started",
+        publication,
+        resources = selected.len()
+    );
     for resource in &selected {
         download_resource(&client, layout, resource)?;
         super::bronze::promote_resource(layout, lake_root, publication, &resource.name)?;
     }
-    println!(
-        "downloaded and promoted {} CNPJ ZIP(s) to Bronze",
-        selected.len()
+    info!(
+        event = "cnpj_download_completed",
+        publication,
+        resources = selected.len(),
+        elapsed_ms = started.elapsed().as_millis() as u64
     );
     Ok(selected.len())
 }
@@ -56,6 +66,12 @@ fn download_resource(
     resource: &RemoteResource,
 ) -> Result<()> {
     let partial = layout.staging_dir().join(format!("{}.part", resource.name));
+    let started = Instant::now();
+    info!(
+        event = "cnpj_resource_download_started",
+        resource = resource.name,
+        expected_bytes = resource.content_length.unwrap_or_default()
+    );
     for attempt in 1..=5 {
         let offset = if partial.exists() {
             std::fs::metadata(&partial)?.len()
@@ -69,15 +85,33 @@ fn download_resource(
                 request = request.header(reqwest::header::IF_RANGE, etag);
             }
         }
+        info!(
+            event = "cnpj_download_attempt_started",
+            resource = resource.name,
+            attempt,
+            resume_offset_bytes = offset
+        );
         let response = match request.send() {
             Ok(r) => r,
             Err(error) => {
                 if attempt == 5 {
+                    warn!(
+                        event = "cnpj_resource_download_failed",
+                        resource = resource.name,
+                        attempt,
+                        failure_kind = request_error_kind(&error)
+                    );
                     return Err(error).context(format!(
                         "download {} failed after five attempts",
                         resource.name
                     ));
                 }
+                warn!(
+                    event = "cnpj_download_attempt_retry",
+                    resource = resource.name,
+                    attempt,
+                    failure_kind = request_error_kind(&error)
+                );
                 retry_pause(attempt);
                 continue;
             }
@@ -85,8 +119,20 @@ fn download_resource(
         let status = response.status();
         if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
             if attempt == 5 {
+                warn!(
+                    event = "cnpj_resource_download_failed",
+                    resource = resource.name,
+                    attempt,
+                    http_status = status.as_u16()
+                );
                 bail!("{} exhausted retries with HTTP {status}", resource.name)
             }
+            warn!(
+                event = "cnpj_download_attempt_retry",
+                resource = resource.name,
+                attempt,
+                http_status = status.as_u16()
+            );
             retry_pause(attempt);
             continue;
         }
@@ -98,6 +144,12 @@ fn download_resource(
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("");
             if !actual.starts_with(&expected_prefix) {
+                warn!(
+                    event = "cnpj_resource_download_failed",
+                    resource = resource.name,
+                    attempt,
+                    reason = "invalid_content_range"
+                );
                 bail!("invalid Content-Range for {}: {actual}", resource.name)
             }
             if let (Some(expected), Some(actual)) = (
@@ -108,13 +160,26 @@ fn download_resource(
                     .and_then(|v| v.to_str().ok()),
             ) && expected != actual
             {
+                warn!(
+                    event = "cnpj_download_resume_restarted",
+                    resource = resource.name,
+                    attempt,
+                    reason = "etag_changed"
+                );
                 File::create(&partial)?.sync_all()?;
                 continue;
             }
-            stream_response(response, &partial, true)?;
+            stream_response(response, &partial, true, &resource.name, attempt, offset)?;
         } else if status == reqwest::StatusCode::OK {
-            stream_response(response, &partial, false)?;
+            stream_response(response, &partial, false, &resource.name, attempt, 0)?;
         } else {
+            warn!(
+                event = "cnpj_resource_download_failed",
+                resource = resource.name,
+                attempt,
+                http_status = status.as_u16(),
+                reason = "unexpected_http_status"
+            );
             bail!("unexpected HTTP {status} downloading {}", resource.name)
         }
         let actual = std::fs::metadata(&partial)?.len();
@@ -122,21 +187,61 @@ fn download_resource(
             && actual != expected
         {
             if actual < expected && attempt < 5 {
+                warn!(
+                    event = "cnpj_download_attempt_retry",
+                    resource = resource.name,
+                    attempt,
+                    expected_bytes = expected,
+                    actual_bytes = actual,
+                    reason = "incomplete_download"
+                );
                 retry_pause(attempt);
                 continue;
             }
+            warn!(
+                event = "cnpj_resource_download_failed",
+                resource = resource.name,
+                attempt,
+                expected_bytes = expected,
+                actual_bytes = actual,
+                reason = "size_mismatch"
+            );
             bail!(
                 "size mismatch for {}: expected {expected}, got {actual}",
                 resource.name
             )
         }
         File::open(&partial)?.sync_all()?;
+        info!(
+            event = "cnpj_resource_download_completed",
+            resource = resource.name,
+            bytes = actual,
+            attempts = attempt,
+            elapsed_ms = started.elapsed().as_millis() as u64
+        );
         return Ok(());
     }
     bail!("download failed after five attempts: {}", resource.name)
 }
 
-fn stream_response(mut response: Response, path: &Path, append: bool) -> Result<()> {
+fn request_error_kind(error: &reqwest::Error) -> &'static str {
+    if error.is_timeout() {
+        "timeout"
+    } else if error.is_connect() {
+        "connection"
+    } else {
+        "request"
+    }
+}
+
+fn stream_response(
+    mut response: Response,
+    path: &Path,
+    append: bool,
+    resource: &str,
+    attempt: u32,
+    initial_bytes: u64,
+) -> Result<()> {
     let mut file = OpenOptions::new()
         .create(true)
         .write(true)
@@ -144,12 +249,23 @@ fn stream_response(mut response: Response, path: &Path, append: bool) -> Result<
         .truncate(!append)
         .open(path)?;
     let mut buffer = [0u8; 1024 * 1024];
+    let mut received_bytes = 0u64;
+    let mut next_progress_bytes = (initial_bytes / (100 * 1024 * 1024) + 1) * (100 * 1024 * 1024);
     loop {
         let read = response.read(&mut buffer)?;
         if read == 0 {
             break;
         }
         file.write_all(&buffer[..read])?;
+        received_bytes += read as u64;
+        let downloaded_bytes = initial_bytes + received_bytes;
+        if downloaded_bytes >= next_progress_bytes {
+            info!(
+                event = "cnpj_resource_download_progress",
+                resource, attempt, downloaded_bytes
+            );
+            next_progress_bytes += 100 * 1024 * 1024;
+        }
     }
     file.flush()?;
     file.sync_all()?;
