@@ -12,7 +12,7 @@ impl LakeLayout {
     pub fn new(root: impl Into<PathBuf>, publication: crate::config::Publication) -> Self {
         Self {
             root: root.into(),
-            publication: publication.into(),
+            publication,
         }
     }
 

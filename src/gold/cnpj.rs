@@ -378,7 +378,7 @@ fn publish(report: &GoldReport) -> Result<()> {
             )?;
         }
     }
-    if inserted as u64 != report.gold_rows {
+    if inserted != report.gold_rows {
         bail!(
             "PostgreSQL loaded {inserted} rows, expected {}",
             report.gold_rows

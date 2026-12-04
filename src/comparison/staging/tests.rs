@@ -1,5 +1,5 @@
 use super::super::snapshot::Snapshot;
-use super::difference::{changed_fields, classify};
+use super::difference::{Attributes, changed_fields, classify};
 use super::load::FIELDS;
 use super::*;
 use arrow_array::{ArrayRef, RecordBatch, StringArray};
@@ -45,14 +45,20 @@ fn changed_fields_include_situation_and_cadastral_attributes() {
         Some("03".to_owned()),
     ];
     let changed = changed_fields(
-        (&base[0], &base[1], &base[2], &base[3], &base[4]),
-        (
-            &comparison[0],
-            &comparison[1],
-            &comparison[2],
-            &comparison[3],
-            &comparison[4],
-        ),
+        Attributes {
+            uf: &base[0],
+            municipality: &base[1],
+            cnae: &base[2],
+            legal_nature: &base[3],
+            company_size: &base[4],
+        },
+        Attributes {
+            uf: &comparison[0],
+            municipality: &comparison[1],
+            cnae: &comparison[2],
+            legal_nature: &comparison[3],
+            company_size: &comparison[4],
+        },
         Some("02"),
         Some("01"),
     );
@@ -80,8 +86,20 @@ fn absence_in_a_snapshot_is_not_reported_as_an_attribute_change() {
     ];
     let absent = [None, None, None, None, None];
     let changed = changed_fields(
-        (&base[0], &base[1], &base[2], &base[3], &base[4]),
-        (&absent[0], &absent[1], &absent[2], &absent[3], &absent[4]),
+        Attributes {
+            uf: &base[0],
+            municipality: &base[1],
+            cnae: &base[2],
+            legal_nature: &base[3],
+            company_size: &base[4],
+        },
+        Attributes {
+            uf: &absent[0],
+            municipality: &absent[1],
+            cnae: &absent[2],
+            legal_nature: &absent[3],
+            company_size: &absent[4],
+        },
         Some("02"),
         None,
     );

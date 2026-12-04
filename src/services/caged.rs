@@ -63,7 +63,7 @@ pub fn ingest(
         .with_context(|| format!("opening Caged artifact {}", source_file.display()))?;
     let mut hash = Sha256::new();
     let mut size_bytes = 0u64;
-    let mut buffer = [0u8; 1024 * 1024];
+    let mut buffer = vec![0u8; 1024 * 1024];
     let layout = CagedLayout::new(lake_root, publication.clone());
     layout.initialize()?;
     let staged_path = layout.bronze_dir().join(format!(".{original_name}.part"));
@@ -133,15 +133,17 @@ pub fn ingest(
     let connection = super::catalog::open(&layout.catalog_path())?;
     super::catalog::record_caged_artifact(
         &connection,
-        &competence_name,
-        kind_name,
-        original_name,
-        &sha256,
-        &relative_path,
-        source_url,
-        size_bytes,
-        &acquired_at,
-        layout_version,
+        &super::catalog::CagedArtifactRecord {
+            competence: &competence_name,
+            kind: kind_name,
+            original_name,
+            sha256: &sha256,
+            relative_path: &relative_path,
+            source_url,
+            size_bytes,
+            acquired_at: &acquired_at,
+            layout_version,
+        },
     )?;
     println!(
         "archived Caged {kind_name} artifact for {publication}: {size_bytes} bytes, sha256 {sha256}"
@@ -165,7 +167,7 @@ fn safe_component(filename: &str) -> String {
 fn hash_file(path: &Path) -> Result<String> {
     let mut file = File::open(path)?;
     let mut hash = Sha256::new();
-    let mut buffer = [0u8; 1024 * 1024];
+    let mut buffer = vec![0u8; 1024 * 1024];
     loop {
         let read = file.read(&mut buffer)?;
         if read == 0 {
@@ -175,3 +177,6 @@ fn hash_file(path: &Path) -> Result<String> {
     }
     Ok(format!("{:x}", hash.finalize()))
 }
+
+#[cfg(test)]
+mod tests;

@@ -79,10 +79,10 @@ pub fn discover(layout: &LakeLayout, publication: &str) -> Result<Manifest> {
                 {
                     field = None
                 }
-                if name == "response" {
-                    if let Some(entry) = current.take() {
-                        entries.push(entry)
-                    }
+                if name == "response"
+                    && let Some(entry) = current.take()
+                {
+                    entries.push(entry)
                 }
             }
             Event::Eof => break,

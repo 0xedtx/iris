@@ -9,3 +9,4 @@ cargo.lock
 .claude
 .agents
 lake
+docker

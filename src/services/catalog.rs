@@ -26,6 +26,18 @@ pub struct ComparisonRunRecord<'a> {
     pub report_path: &'a str,
 }
 
+pub(super) struct CagedArtifactRecord<'a> {
+    pub(super) competence: &'a str,
+    pub(super) kind: &'a str,
+    pub(super) original_name: &'a str,
+    pub(super) sha256: &'a str,
+    pub(super) relative_path: &'a str,
+    pub(super) source_url: &'a str,
+    pub(super) size_bytes: u64,
+    pub(super) acquired_at: &'a str,
+    pub(super) layout_version: Option<&'a str>,
+}
+
 pub fn open(path: &Path) -> Result<Connection> {
     let connection =
         Connection::open(path).with_context(|| format!("opening catalog {}", path.display()))?;
@@ -77,17 +89,9 @@ pub fn open(path: &Path) -> Result<Connection> {
     Ok(connection)
 }
 
-pub fn record_caged_artifact(
+pub(super) fn record_caged_artifact(
     connection: &Connection,
-    competence: &str,
-    kind: &str,
-    original_name: &str,
-    sha256: &str,
-    relative_path: &str,
-    source_url: &str,
-    size_bytes: u64,
-    acquired_at: &str,
-    layout_version: Option<&str>,
+    artifact: &CagedArtifactRecord<'_>,
 ) -> Result<()> {
     connection.execute(
         "INSERT INTO caged_artifact (
@@ -96,15 +100,15 @@ pub fn record_caged_artifact(
         ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
         ON CONFLICT(competence, kind, original_name, sha256) DO NOTHING",
         params![
-            competence,
-            kind,
-            original_name,
-            sha256,
-            relative_path,
-            source_url,
-            size_bytes,
-            acquired_at,
-            layout_version,
+            artifact.competence,
+            artifact.kind,
+            artifact.original_name,
+            artifact.sha256,
+            artifact.relative_path,
+            artifact.source_url,
+            artifact.size_bytes,
+            artifact.acquired_at,
+            artifact.layout_version,
         ],
     )?;
     Ok(())

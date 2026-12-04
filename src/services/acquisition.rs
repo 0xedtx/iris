@@ -106,11 +106,10 @@ fn download_resource(
                     .headers()
                     .get(reqwest::header::ETAG)
                     .and_then(|v| v.to_str().ok()),
-            ) {
-                if expected != actual {
-                    File::create(&partial)?.sync_all()?;
-                    continue;
-                }
+            ) && expected != actual
+            {
+                File::create(&partial)?.sync_all()?;
+                continue;
             }
             stream_response(response, &partial, true)?;
         } else if status == reqwest::StatusCode::OK {
@@ -119,17 +118,17 @@ fn download_resource(
             bail!("unexpected HTTP {status} downloading {}", resource.name)
         }
         let actual = std::fs::metadata(&partial)?.len();
-        if let Some(expected) = resource.content_length {
-            if actual != expected {
-                if actual < expected && attempt < 5 {
-                    retry_pause(attempt);
-                    continue;
-                }
-                bail!(
-                    "size mismatch for {}: expected {expected}, got {actual}",
-                    resource.name
-                )
+        if let Some(expected) = resource.content_length
+            && actual != expected
+        {
+            if actual < expected && attempt < 5 {
+                retry_pause(attempt);
+                continue;
             }
+            bail!(
+                "size mismatch for {}: expected {expected}, got {actual}",
+                resource.name
+            )
         }
         File::open(&partial)?.sync_all()?;
         return Ok(());
