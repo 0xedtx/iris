@@ -25,6 +25,14 @@ pub(super) struct OutputSummary {
     pub aggregate: AggregateSummary,
 }
 
+pub(super) struct OutputMetadata<'a> {
+    pub base_period: &'a str,
+    pub comparison_period: &'a str,
+    pub base_silver_run_id: &'a str,
+    pub comparison_silver_run_id: &'a str,
+    pub comparison_run_id: &'a str,
+}
+
 struct DetailRow {
     cnpj14: String,
     status_base: Option<String>,
@@ -64,28 +72,10 @@ pub(super) fn write_outputs(
     db: &Connection,
     details_path: &Path,
     aggregates_path: &Path,
-    base_period: &str,
-    comparison_period: &str,
-    base_silver_run_id: &str,
-    comparison_silver_run_id: &str,
-    comparison_run_id: &str,
+    metadata: &OutputMetadata<'_>,
 ) -> Result<OutputSummary> {
-    let categories = write_details(
-        db,
-        details_path,
-        base_period,
-        comparison_period,
-        base_silver_run_id,
-        comparison_silver_run_id,
-        comparison_run_id,
-    )?;
-    let aggregate = write_aggregates(
-        db,
-        aggregates_path,
-        base_period,
-        comparison_period,
-        comparison_run_id,
-    )?;
+    let categories = write_details(db, details_path, metadata)?;
+    let aggregate = write_aggregates(db, aggregates_path, metadata)?;
 
     Ok(OutputSummary {
         category_counts: serde_json::to_value(categories)?,
@@ -96,11 +86,7 @@ pub(super) fn write_outputs(
 fn write_details(
     db: &Connection,
     path: &Path,
-    base_period: &str,
-    comparison_period: &str,
-    base_silver_run_id: &str,
-    comparison_silver_run_id: &str,
-    comparison_run_id: &str,
+    metadata: &OutputMetadata<'_>,
 ) -> Result<std::collections::BTreeMap<String, u64>> {
     let schema = Arc::new(detail_schema());
     let mut writer = new_writer(path, schema.clone())?;
@@ -140,30 +126,12 @@ fn write_details(
         *counts.entry(row.category.clone()).or_default() += 1;
         batch.push(row);
         if batch.len() == BATCH_SIZE {
-            write_detail_batch(
-                &mut writer,
-                &schema,
-                &batch,
-                base_period,
-                comparison_period,
-                base_silver_run_id,
-                comparison_silver_run_id,
-                comparison_run_id,
-            )?;
+            write_detail_batch(&mut writer, &schema, &batch, metadata)?;
             batch.clear();
         }
     }
     if !batch.is_empty() {
-        write_detail_batch(
-            &mut writer,
-            &schema,
-            &batch,
-            base_period,
-            comparison_period,
-            base_silver_run_id,
-            comparison_silver_run_id,
-            comparison_run_id,
-        )?;
+        write_detail_batch(&mut writer, &schema, &batch, metadata)?;
     }
     writer.close()?;
     restrict_detail_file_permissions(path)?;
@@ -174,11 +142,7 @@ fn write_detail_batch(
     writer: &mut ArrowWriter<File>,
     schema: &Arc<Schema>,
     rows: &[DetailRow],
-    base_period: &str,
-    comparison_period: &str,
-    base_silver_run_id: &str,
-    comparison_silver_run_id: &str,
-    comparison_run_id: &str,
+    metadata: &OutputMetadata<'_>,
 ) -> Result<()> {
     let columns: Vec<ArrayRef> = vec![
         string_column(rows.iter().map(|row| Some(row.cnpj14.as_str()))),
@@ -207,11 +171,11 @@ fn write_detail_batch(
         string_column(rows.iter().map(|row| row.nature_comparison.as_deref())),
         string_column(rows.iter().map(|row| row.porte_base.as_deref())),
         string_column(rows.iter().map(|row| row.porte_comparison.as_deref())),
-        repeated_string(base_period, rows.len()),
-        repeated_string(comparison_period, rows.len()),
-        repeated_string(base_silver_run_id, rows.len()),
-        repeated_string(comparison_silver_run_id, rows.len()),
-        repeated_string(comparison_run_id, rows.len()),
+        repeated_string(metadata.base_period, rows.len()),
+        repeated_string(metadata.comparison_period, rows.len()),
+        repeated_string(metadata.base_silver_run_id, rows.len()),
+        repeated_string(metadata.comparison_silver_run_id, rows.len()),
+        repeated_string(metadata.comparison_run_id, rows.len()),
         repeated_string(RULES_VERSION, rows.len()),
     ];
     writer.write(&RecordBatch::try_new(schema.clone(), columns)?)?;
@@ -221,9 +185,7 @@ fn write_detail_batch(
 fn write_aggregates(
     db: &Connection,
     path: &Path,
-    base_period: &str,
-    comparison_period: &str,
-    comparison_run_id: &str,
+    metadata: &OutputMetadata<'_>,
 ) -> Result<AggregateSummary> {
     let schema = Arc::new(aggregate_schema());
     let mut writer = new_writer(path, schema.clone())?;
@@ -274,26 +236,12 @@ fn write_aggregates(
         )?;
         batch.push(row);
         if batch.len() == BATCH_SIZE {
-            write_aggregate_batch(
-                &mut writer,
-                &schema,
-                &batch,
-                base_period,
-                comparison_period,
-                comparison_run_id,
-            )?;
+            write_aggregate_batch(&mut writer, &schema, &batch, metadata)?;
             batch.clear();
         }
     }
     if !batch.is_empty() {
-        write_aggregate_batch(
-            &mut writer,
-            &schema,
-            &batch,
-            base_period,
-            comparison_period,
-            comparison_run_id,
-        )?;
+        write_aggregate_batch(&mut writer, &schema, &batch, metadata)?;
     }
     writer.close()?;
     Ok(summary)
@@ -303,9 +251,7 @@ fn write_aggregate_batch(
     writer: &mut ArrowWriter<File>,
     schema: &Arc<Schema>,
     rows: &[AggregateRow],
-    base_period: &str,
-    comparison_period: &str,
-    comparison_run_id: &str,
+    metadata: &OutputMetadata<'_>,
 ) -> Result<()> {
     let columns: Vec<ArrayRef> = vec![
         string_column(rows.iter().map(|row| Some(row.category.as_str()))),
@@ -341,9 +287,9 @@ fn write_aggregate_batch(
                 .map(|row| percentage_variation(row.active_base, row.active_comparison))
                 .collect::<Vec<_>>(),
         )),
-        repeated_string(base_period, rows.len()),
-        repeated_string(comparison_period, rows.len()),
-        repeated_string(comparison_run_id, rows.len()),
+        repeated_string(metadata.base_period, rows.len()),
+        repeated_string(metadata.comparison_period, rows.len()),
+        repeated_string(metadata.comparison_run_id, rows.len()),
     ];
     writer.write(&RecordBatch::try_new(schema.clone(), columns)?)?;
     Ok(())

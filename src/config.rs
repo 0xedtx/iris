@@ -50,3 +50,30 @@ impl std::fmt::Display for Publication {
 pub fn ensure_lake_root(path: &std::path::Path) -> Result<()> {
     std::fs::create_dir_all(path).with_context(|| format!("creating lake root {}", path.display()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Publication;
+
+    #[test]
+    fn parses_and_formats_valid_publications() {
+        for value in ["2026-01", "2026-11", "2026-12"] {
+            let publication = Publication::parse(value).unwrap();
+            assert_eq!(publication.to_string(), value);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_publication_values() {
+        for value in [
+            "2026-00",
+            "2026-13",
+            "2026-1",
+            "26-01",
+            "2026-01-01",
+            "abcd-01",
+        ] {
+            assert!(Publication::parse(value).is_err(), "accepted {value}");
+        }
+    }
+}

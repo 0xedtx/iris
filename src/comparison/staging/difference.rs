@@ -24,8 +24,20 @@ pub(in crate::comparison) fn insert_differences(db: &Connection) -> Result<()> {
     for row in rows {
         let v = row?;
         let changed = changed_fields(
-            (&v.2, &v.3, &v.4, &v.5, &v.6),
-            (&v.8, &v.9, &v.10, &v.11, &v.12),
+            Attributes {
+                uf: &v.2,
+                municipality: &v.3,
+                cnae: &v.4,
+                legal_nature: &v.5,
+                company_size: &v.6,
+            },
+            Attributes {
+                uf: &v.8,
+                municipality: &v.9,
+                cnae: &v.10,
+                legal_nature: &v.11,
+                company_size: &v.12,
+            },
             v.1.as_deref(),
             v.7.as_deref(),
         );
@@ -72,21 +84,17 @@ pub(super) fn classify(
         _ => "nao_comparavel",
     }
 }
+pub(super) struct Attributes<'a> {
+    pub(super) uf: &'a Option<String>,
+    pub(super) municipality: &'a Option<String>,
+    pub(super) cnae: &'a Option<String>,
+    pub(super) legal_nature: &'a Option<String>,
+    pub(super) company_size: &'a Option<String>,
+}
+
 pub(super) fn changed_fields(
-    base: (
-        &Option<String>,
-        &Option<String>,
-        &Option<String>,
-        &Option<String>,
-        &Option<String>,
-    ),
-    new: (
-        &Option<String>,
-        &Option<String>,
-        &Option<String>,
-        &Option<String>,
-        &Option<String>,
-    ),
+    base: Attributes<'_>,
+    new: Attributes<'_>,
     status_base: Option<&str>,
     status_new: Option<&str>,
 ) -> Vec<&'static str> {
@@ -94,19 +102,19 @@ pub(super) fn changed_fields(
     if matches!((status_base, status_new), (Some(base), Some(new)) if base != new) {
         fields.push("situacao_cadastral")
     }
-    if field_changed(base.0, new.0) {
+    if field_changed(base.uf, new.uf) {
         fields.push("territorio_uf")
     }
-    if field_changed(base.1, new.1) {
+    if field_changed(base.municipality, new.municipality) {
         fields.push("territorio_municipio")
     }
-    if field_changed(base.2, new.2) {
+    if field_changed(base.cnae, new.cnae) {
         fields.push("cnae")
     }
-    if field_changed(base.3, new.3) {
+    if field_changed(base.legal_nature, new.legal_nature) {
         fields.push("natureza_juridica")
     }
-    if field_changed(base.4, new.4) {
+    if field_changed(base.company_size, new.company_size) {
         fields.push("porte")
     }
     fields

@@ -154,3 +154,87 @@ fn verify_zip(path: &Path) -> Result<usize> {
     }
     Ok(count)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io::Write,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    use super::*;
+    use crate::config::Publication;
+    use sha2::{Digest, Sha256};
+
+    #[test]
+    fn promotes_valid_zip_and_reuses_verified_bronze_object() -> Result<()> {
+        let lake_root = test_lake_root("valid-zip");
+        let layout = LakeLayout::new(&lake_root, Publication::parse("2026-11")?);
+        layout.initialize()?;
+        let partial = layout.staging_dir().join("Estabelecimentos0.zip.part");
+        write_valid_zip(&partial)?;
+        let expected_zip = std::fs::read(&partial)?;
+        let expected_sha256 = format!("{:x}", Sha256::digest(&expected_zip));
+
+        promote_resource(&layout, &lake_root, "2026-11", "Estabelecimentos0.zip")?;
+
+        assert!(!partial.exists());
+        let connection = catalog::open(&layout.catalog_path())?;
+        let object = catalog::bronze_object(&connection, "2026-11", "Estabelecimentos0.zip")?
+            .expect("promoted object should be recorded");
+        assert_eq!(object.sha256, expected_sha256);
+        let object_path = lake_root.join(object.path);
+        assert!(object_path.is_file());
+        assert_eq!(std::fs::read(&object_path)?, expected_zip);
+
+        promote_resource(&layout, &lake_root, "2026-11", "Estabelecimentos0.zip")?;
+        let row_count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM bronze_object WHERE publication='2026-11'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(row_count, 1);
+
+        drop(connection);
+        std::fs::remove_dir_all(lake_root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_zip_remains_in_staging_and_is_not_catalogued() -> Result<()> {
+        let lake_root = test_lake_root("invalid-zip");
+        let layout = LakeLayout::new(&lake_root, Publication::parse("2026-11")?);
+        layout.initialize()?;
+        let partial = layout.staging_dir().join("Empresas0.zip.part");
+        std::fs::write(&partial, b"not a zip archive")?;
+
+        let result = promote_resource(&layout, &lake_root, "2026-11", "Empresas0.zip");
+
+        assert!(result.is_err());
+        assert!(partial.is_file());
+        let connection = catalog::open(&layout.catalog_path())?;
+        assert!(catalog::bronze_object(&connection, "2026-11", "Empresas0.zip")?.is_none());
+
+        drop(connection);
+        std::fs::remove_dir_all(lake_root)?;
+        Ok(())
+    }
+
+    fn write_valid_zip(path: &Path) -> Result<()> {
+        let file = File::create(path)?;
+        let mut archive = zip::ZipWriter::new(file);
+        archive.start_file("data.csv", zip::write::SimpleFileOptions::default())?;
+        archive.write_all(b"cnpj,status\n00000001000101,02\n")?;
+        archive.finish()?;
+        Ok(())
+    }
+
+    fn test_lake_root(name: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        std::env::temp_dir().join(format!("iris-bronze-{name}-{unique}"))
+    }
+}

@@ -73,3 +73,94 @@ pub(super) fn request_id() -> String {
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::model::Filters;
+
+    #[test]
+    fn accepts_supported_filter_values() {
+        let filters = Filters {
+            uf: Some("AL".into()),
+            municipio: Some("0001".into()),
+            cnae_section: Some("C".into()),
+            cnae_division: Some("62".into()),
+            cnae: Some("6201501".into()),
+            natureza_juridica: Some("2062".into()),
+        };
+
+        assert!(validate_filters(&filters, "test-request").is_ok());
+    }
+
+    #[test]
+    fn rejects_invalid_filter_values() {
+        let invalid_filters = [
+            Filters {
+                uf: Some("XX".into()),
+                ..Filters::default()
+            },
+            Filters {
+                municipio: Some("municipio!".into()),
+                ..Filters::default()
+            },
+            Filters {
+                cnae_section: Some("1".into()),
+                ..Filters::default()
+            },
+            Filters {
+                cnae_division: Some("6!".into()),
+                ..Filters::default()
+            },
+            Filters {
+                cnae: Some("62015' OR 1=1".into()),
+                ..Filters::default()
+            },
+            Filters {
+                natureza_juridica: Some("206".into()),
+                ..Filters::default()
+            },
+        ];
+
+        for filters in invalid_filters {
+            let error = validate_filters(&filters, "test-request").unwrap_err();
+            assert_eq!(error.code, "INVALID_FILTER");
+        }
+    }
+
+    #[test]
+    fn validates_publication_format() {
+        assert!(validate_publication(Some("2026-11"), "test-request").is_ok());
+        for invalid in ["2026-1", "2026-13", "2026-00", "2026-11-extra"] {
+            let error = validate_publication(Some(invalid), "test-request").unwrap_err();
+            assert_eq!(error.code, "INVALID_REQUEST");
+        }
+    }
+
+    #[test]
+    fn applies_pagination_defaults_and_rejects_out_of_range_values() {
+        assert_eq!(pagination(None, None, "test-request").unwrap(), (100, 0));
+        assert_eq!(
+            pagination(Some(MAX_LIMIT), Some(20), "test-request").unwrap(),
+            (500, 20)
+        );
+
+        for (limit, offset) in [
+            (Some(0), None),
+            (Some(MAX_LIMIT + 1), None),
+            (None, Some(-1)),
+        ] {
+            let error = pagination(limit, offset, "test-request").unwrap_err();
+            assert_eq!(error.code, "INVALID_REQUEST");
+        }
+    }
+
+    #[test]
+    fn request_ids_are_unique_and_have_the_expected_prefix() {
+        let first = request_id();
+        let second = request_id();
+
+        assert!(first.starts_with("req-"));
+        assert_ne!(first, second);
+    }
+}

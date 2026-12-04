@@ -56,8 +56,24 @@ mod tests {
         assert!(is_valid_cnpj14("00000000E08G12"));
         assert!(!is_valid_cnpj14("00000000E08G1A"));
         assert!(!is_valid_cnpj14("00000000e08g12"));
+        assert!(!is_valid_cnpj14("0000000100010"));
+        assert!(!is_valid_cnpj14("000000010001010"));
         assert!(is_valid_cnpj_root("0000000A"));
+        assert!(!is_valid_cnpj_root("0000000a"));
+        assert!(!is_valid_cnpj_root("0000000"));
         assert!(is_valid_cnpj_order("E08G"));
+        assert!(!is_valid_cnpj_order("E08g"));
+    }
+
+    #[test]
+    fn resource_names_must_belong_to_the_required_allowlist() {
+        for name in REQUIRED_RESOURCES {
+            assert_eq!(ResourceName::parse(name).unwrap().as_str(), name);
+        }
+
+        for name in ["unknown.zip", "../Empresas0.zip", "Estabelecimentos00.zip"] {
+            assert!(ResourceName::parse(name).is_err(), "accepted {name}");
+        }
     }
 }
 
