@@ -1,0 +1,12 @@
+.git
+.github
+.codex
+.agents
+target
+data
+lake
+*.zip
+*.part
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

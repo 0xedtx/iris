@@ -1,0 +1,7 @@
+/target
+/data/
+/docs
+.env
+cargo.lock
+*.sqlite-wal
+*.sqlite-shm
