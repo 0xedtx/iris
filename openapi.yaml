@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Íris Gold Read API
+  title: Íris API
   version: 1.0.0
   description: >-
     Read-only access to published CNPJ active-establishment Gold aggregates.

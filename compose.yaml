@@ -5,7 +5,7 @@ services:
     environment:
       LAKE_ROOT: /lake
       RUST_LOG: info
-      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL to the pipeline database connection}
+      DATABASE_URL: ${DATABASE_URL}
     volumes:
       - lake-data:/lake
     init: true
@@ -20,8 +20,8 @@ services:
     environment:
       POSTGRES_DB: iris
       POSTGRES_USER: iris
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD for the development database}
-      API_DB_PASSWORD: ${API_DB_PASSWORD:?Set a separate API_DB_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      API_DB_PASSWORD: ${API_DB_PASSWORD}
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./docker/postgres/010_api_reader.sh:/docker-entrypoint-initdb.d/010_api_reader.sh:ro
@@ -36,7 +36,7 @@ services:
     image: iris-v0.1:local
     profiles: ["dashboard"]
     environment:
-      API_DATABASE_URL: ${API_DATABASE_URL:?Set API_DATABASE_URL for the read-only database role}
+      API_DATABASE_URL: ${API_DATABASE_URL}
       API_BIND: 0.0.0.0:3000
     command: ["api", "serve"]
     ports:
