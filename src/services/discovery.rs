@@ -4,6 +4,8 @@ use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use quick_xml::{Reader, events::Event};
 use reqwest::{Method, blocking::Client};
+use std::time::Instant;
+use tracing::{info, warn};
 
 use crate::{
     domain::{Manifest, REQUIRED_RESOURCES, RemoteResource},
@@ -22,6 +24,8 @@ struct DavEntry {
 }
 
 pub fn discover(layout: &LakeLayout, publication: &str) -> Result<Manifest> {
+    let started = Instant::now();
+    info!(event = "cnpj_discovery_started", publication);
     layout.initialize()?;
     let folder_url = CNPJ_FOLDER.replace("{publication}", publication);
     let client = Client::builder()
@@ -35,12 +39,18 @@ pub fn discover(layout: &LakeLayout, publication: &str) -> Result<Manifest> {
         .send()
         .context("sending CNPJ WebDAV PROPFIND")?;
     if response.status().as_u16() != 207 {
+        warn!(
+            event = "cnpj_discovery_failed",
+            publication,
+            status = response.status().as_u16()
+        );
         bail!(
             "WebDAV discovery returned HTTP {}, expected 207",
             response.status()
         )
     }
     let body = response.bytes()?;
+    let response_bytes = body.len();
     let mut reader = Reader::from_reader(body.as_ref());
     reader.config_mut().trim_text(true);
     let mut buf = Vec::new();
@@ -79,10 +89,10 @@ pub fn discover(layout: &LakeLayout, publication: &str) -> Result<Manifest> {
                 {
                     field = None
                 }
-                if name == "response" {
-                    if let Some(entry) = current.take() {
-                        entries.push(entry)
-                    }
+                if name == "response"
+                    && let Some(entry) = current.take()
+                {
+                    entries.push(entry)
                 }
             }
             Event::Eof => break,
@@ -155,9 +165,13 @@ pub fn discover(layout: &LakeLayout, publication: &str) -> Result<Manifest> {
         layout.manifests_dir().join(format!("{version}.json")),
         serde_json::to_vec_pretty(&manifest)?,
     )?;
-    println!(
-        "discovered {} required ZIPs for {publication}; manifest version {version}",
-        manifest.resources.len()
+    info!(
+        event = "cnpj_discovery_completed",
+        publication,
+        manifest_version = version,
+        resources = manifest.resources.len(),
+        response_bytes,
+        elapsed_ms = started.elapsed().as_millis() as u64
     );
     Ok(manifest)
 }

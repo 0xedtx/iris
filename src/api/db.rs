@@ -2,6 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context, Result};
 use postgres::{Client, NoTls};
+use tracing::error;
 
 use super::{
     AppState,
@@ -45,7 +46,7 @@ where
         if error.downcast_ref::<InvalidFilterValue>().is_some() {
             return ApiError::invalid_filter(request_id);
         }
-        eprintln!("request_id={request_id} api_database_error={error:#}");
+        error!(request_id, error = %error, "api_database_error");
         ApiError::unavailable(request_id)
     })
 }

@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use clap::{Args, Parser, Subcommand};
+use tracing::info;
 
 use crate::{
     config::{DEFAULT_PUBLICATION, Settings, ensure_lake_root},
@@ -253,7 +254,10 @@ pub fn run(cli: Cli) -> Result<()> {
                     &settings.lake,
                     &settings.publication.to_string(),
                 )?;
-                println!("verified {count} Bronze ZIP objects");
+                info!(
+                    event = "cnpj_bronze_verification_summary",
+                    resources = count
+                );
                 Ok(())
             }
             CnpjCommand::Report(options) => run_placeholder("report", options),
@@ -265,7 +269,11 @@ pub fn run(cli: Cli) -> Result<()> {
                     let layout = LakeLayout::new(&settings.lake, settings.publication);
                     let count =
                         crate::services::bronze::promote(&layout, &settings.lake, &publication)?;
-                    println!("promoted {count} ZIP objects to Bronze for {publication}");
+                    info!(
+                        event = "cnpj_bronze_promotion_summary",
+                        publication,
+                        resources = count
+                    );
                     Ok(())
                 }
             },

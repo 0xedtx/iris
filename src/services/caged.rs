@@ -8,6 +8,8 @@ use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::time::Instant;
+use tracing::info;
 
 use crate::{config::Publication, lake::CagedLayout};
 
@@ -59,11 +61,21 @@ pub fn ingest(
         .file_name()
         .and_then(|name| name.to_str())
         .context("artifact path must have a UTF-8 filename")?;
+    let started = Instant::now();
+    let publication_name = publication.to_string();
+    let kind_name = kind.as_str();
+    info!(
+        event = "caged_ingestion_started",
+        competence = publication_name,
+        artifact_kind = kind_name,
+        artifact = original_name
+    );
     let mut source = File::open(source_file)
         .with_context(|| format!("opening Caged artifact {}", source_file.display()))?;
     let mut hash = Sha256::new();
     let mut size_bytes = 0u64;
-    let mut buffer = [0u8; 1024 * 1024];
+    let mut next_progress_bytes = 100 * 1024 * 1024;
+    let mut buffer = vec![0u8; 1024 * 1024];
     let layout = CagedLayout::new(lake_root, publication.clone());
     layout.initialize()?;
     let staged_path = layout.bronze_dir().join(format!(".{original_name}.part"));
@@ -81,12 +93,21 @@ pub fn ingest(
         staged.write_all(&buffer[..read])?;
         hash.update(&buffer[..read]);
         size_bytes += read as u64;
+        if size_bytes >= next_progress_bytes {
+            info!(
+                event = "caged_ingestion_progress",
+                competence = publication_name,
+                artifact_kind = kind_name,
+                artifact = original_name,
+                bytes_copied = size_bytes
+            );
+            next_progress_bytes += 100 * 1024 * 1024;
+        }
     }
     staged.sync_all()?;
     drop(staged);
 
     let sha256 = format!("{:x}", hash.finalize());
-    let kind_name = kind.as_str();
     let artifact_dir = layout
         .bronze_dir()
         .join(kind_name)
@@ -94,12 +115,14 @@ pub fn ingest(
         .join(&sha256);
     fs::create_dir_all(&artifact_dir)?;
     let artifact_path = artifact_dir.join("original");
+    let mut reused = false;
     if artifact_path.exists() {
         if fs::metadata(&artifact_path)?.len() != size_bytes || hash_file(&artifact_path)? != sha256
         {
             bail!("existing immutable Caged artifact does not match its SHA-256")
         }
         fs::remove_file(&staged_path)?;
+        reused = true;
     } else {
         fs::rename(&staged_path, &artifact_path)
             .with_context(|| format!("promoting Caged artifact {}", artifact_path.display()))?;
@@ -133,18 +156,27 @@ pub fn ingest(
     let connection = super::catalog::open(&layout.catalog_path())?;
     super::catalog::record_caged_artifact(
         &connection,
-        &competence_name,
-        kind_name,
-        original_name,
-        &sha256,
-        &relative_path,
-        source_url,
-        size_bytes,
-        &acquired_at,
-        layout_version,
+        &super::catalog::CagedArtifactRecord {
+            competence: &competence_name,
+            kind: kind_name,
+            original_name,
+            sha256: &sha256,
+            relative_path: &relative_path,
+            source_url,
+            size_bytes,
+            acquired_at: &acquired_at,
+            layout_version,
+        },
     )?;
-    println!(
-        "archived Caged {kind_name} artifact for {publication}: {size_bytes} bytes, sha256 {sha256}"
+    info!(
+        event = "caged_ingestion_completed",
+        competence = competence_name,
+        artifact_kind = kind_name,
+        artifact = original_name,
+        bytes = size_bytes,
+        sha256,
+        reused,
+        elapsed_ms = started.elapsed().as_millis() as u64
     );
     Ok(())
 }
@@ -165,7 +197,7 @@ fn safe_component(filename: &str) -> String {
 fn hash_file(path: &Path) -> Result<String> {
     let mut file = File::open(path)?;
     let mut hash = Sha256::new();
-    let mut buffer = [0u8; 1024 * 1024];
+    let mut buffer = vec![0u8; 1024 * 1024];
     loop {
         let read = file.read(&mut buffer)?;
         if read == 0 {
@@ -175,3 +207,6 @@ fn hash_file(path: &Path) -> Result<String> {
     }
     Ok(format!("{:x}", hash.finalize()))
 }
+
+#[cfg(test)]
+mod tests;

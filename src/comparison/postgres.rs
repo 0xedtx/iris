@@ -191,7 +191,7 @@ pub(super) fn publish(
          FROM comparison_stage",
         &[],
     )?;
-    if u64::try_from(inserted_rows)? != expected_aggregate_rows {
+    if inserted_rows != expected_aggregate_rows {
         bail!("PostgreSQL final aggregate count does not reconcile")
     }
 

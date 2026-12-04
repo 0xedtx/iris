@@ -19,7 +19,20 @@ use super::{
 use axum::{
     Json,
     extract::{Query, State, rejection::QueryRejection},
+    http::header,
+    response::{Html, IntoResponse},
 };
+
+pub(super) async fn docs() -> Html<&'static str> {
+    Html(include_str!("docs.html"))
+}
+
+pub(super) async fn openapi() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "application/yaml; charset=utf-8")],
+        include_str!("../../openapi.yaml"),
+    )
+}
 
 pub(super) async fn health(
     State(state): State<AppState>,
@@ -186,4 +199,31 @@ pub(super) async fn metadata(
     })
     .await?;
     Ok(Json(response))
+}
+
+#[cfg(test)]
+mod docs_tests {
+    use axum::{body::to_bytes, http::header, response::IntoResponse};
+
+    use super::{docs, openapi};
+
+    #[tokio::test]
+    async fn swagger_page_loads_the_local_openapi_document() {
+        let page = docs().await.0;
+
+        assert!(page.contains("url: \"/openapi.yaml\""));
+    }
+
+    #[tokio::test]
+    async fn openapi_handler_returns_yaml_with_the_expected_content_type() {
+        let response = openapi().await.into_response();
+
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/yaml; charset=utf-8"
+        );
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let document = std::str::from_utf8(&body).unwrap();
+        assert!(document.starts_with("openapi: 3.1.0"));
+    }
 }

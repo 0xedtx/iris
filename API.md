@@ -2,6 +2,8 @@
 
 The read-only API serves aggregated active-establishment Gold rows from PostgreSQL. It does not read Bronze/Silver, calculate business measures, or expose CNPJ14 or establishment-level records. The OpenAPI contract is in [`openapi.yaml`](openapi.yaml).
 
+The interactive Swagger UI is available at `/docs`; the API serves its OpenAPI document at `/openapi.yaml`.
+
 ## Run locally with Docker Compose
 
 1. Copy `.env.example` to `.env` and set separate values for `POSTGRES_PASSWORD` and `API_DB_PASSWORD`. Set `API_DATABASE_URL` to the `iris_reader` connection using the same API password. URL-encode reserved characters in the connection URL.

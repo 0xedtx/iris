@@ -142,11 +142,13 @@ pub fn run(lake: &Path, base_period: &str, comparison_period: &str, dry_run: boo
         &db,
         &details,
         &aggregates,
-        base_period,
-        comparison_period,
-        &base.silver_run_id,
-        &comparison.silver_run_id,
-        &run_id,
+        &super::output::OutputMetadata {
+            base_period,
+            comparison_period,
+            base_silver_run_id: &base.silver_run_id,
+            comparison_silver_run_id: &comparison.silver_run_id,
+            comparison_run_id: &run_id,
+        },
     )?;
     let category_counts = output.category_counts;
     let aggregate_summary = output.aggregate;

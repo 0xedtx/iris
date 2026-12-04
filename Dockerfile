@@ -3,6 +3,7 @@ WORKDIR /app
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY src ./src
 COPY migrations ./migrations
+COPY openapi.yaml ./openapi.yaml
 RUN cargo build --release --locked
 
 FROM debian:bookworm-slim
