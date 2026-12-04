@@ -2,6 +2,7 @@ use std::{
     fs::File,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Instant,
 };
 
 use anyhow::{Context, Result, bail};
@@ -17,6 +18,7 @@ use postgres::{Client, NoTls};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use tracing::info;
 
 const GOLD_SCHEMA_VERSION: &str = "1";
 const SOURCE: &str = "Receita Federal — Dados Abertos CNPJ";
@@ -114,6 +116,15 @@ pub fn run(
         }
     }
     let gold_run = Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+    let started = Instant::now();
+    info!(
+        event = "gold_cnpj_run_started",
+        publication,
+        gold_run_id = gold_run,
+        silver_run_id = silver_run,
+        input_files = parquet_files.len(),
+        publish_postgres
+    );
     let staging = lake
         .join("staging/gold/cnpj")
         .join(publication)
@@ -124,6 +135,20 @@ pub fn run(
     let mut silver_rows = 0u64;
     let mut active_rows = 0u64;
     for path in &parquet_files {
+        let file_started = Instant::now();
+        let file = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("unknown");
+        let silver_rows_before = silver_rows;
+        let active_rows_before = active_rows;
+        let mut next_file_progress = 250_000u64;
+        info!(
+            event = "gold_cnpj_file_started",
+            publication,
+            gold_run_id = gold_run,
+            file
+        );
         let reader = ParquetRecordBatchReaderBuilder::try_new(File::open(path)?)?.build()?;
         for batch in reader {
             let batch = batch?;
@@ -169,7 +194,28 @@ pub fn run(
                 }
             }
             tx.commit()?;
+            let file_rows = silver_rows - silver_rows_before;
+            if file_rows >= next_file_progress {
+                info!(
+                    event = "gold_cnpj_file_progress",
+                    publication,
+                    gold_run_id = gold_run,
+                    file,
+                    rows_processed = file_rows,
+                    active_rows = active_rows - active_rows_before
+                );
+                next_file_progress = (file_rows / 250_000 + 1) * 250_000;
+            }
         }
+        info!(
+            event = "gold_cnpj_file_completed",
+            publication,
+            gold_run_id = gold_run,
+            file,
+            rows = silver_rows - silver_rows_before,
+            active_rows = active_rows - active_rows_before,
+            elapsed_ms = file_started.elapsed().as_millis() as u64
+        );
     }
     let distinct_active: i64 =
         work.query_row("SELECT COUNT(*) FROM establishment", [], |r| r.get(0))?;
@@ -242,6 +288,18 @@ pub fn run(
     std::fs::remove_file(staging.join("aggregate.sqlite"))?;
     let output_bytes = std::fs::metadata(&out)?.len();
     let output_sha256 = hash_file(&out)?;
+    info!(
+        event = "gold_cnpj_aggregation_completed",
+        publication,
+        gold_run_id = gold_run,
+        silver_run_id = silver_run,
+        silver_rows,
+        active_rows,
+        distinct_active,
+        aggregate_rows = gold_rows,
+        output_bytes,
+        output_sha256
+    );
     let mut report = GoldReport {
         gold_run_id: gold_run.clone(),
         silver_run_id: silver_run.into(),
@@ -320,17 +378,31 @@ pub fn run(
     }
     std::fs::create_dir_all(report_path.parent().unwrap())?;
     std::fs::write(&report_path, serde_json::to_vec_pretty(&final_report)?)?;
-    println!(
-        "Gold {}: {} active establishments, {} aggregate rows; report {}",
-        final_report.status,
-        final_report.distinct_active,
-        final_report.gold_rows,
-        report_path.display()
+    info!(
+        event = "gold_cnpj_run_completed",
+        publication,
+        gold_run_id = final_report.gold_run_id,
+        silver_run_id = final_report.silver_run_id,
+        status = final_report.status,
+        distinct_active = final_report.distinct_active,
+        aggregate_rows = final_report.gold_rows,
+        output_bytes = final_report.output_bytes,
+        output_sha256 = final_report.output_sha256,
+        manifest_sha256 = final_report.manifest_sha256,
+        report_path = %report_path.display(),
+        elapsed_ms = started.elapsed().as_millis() as u64
     );
     Ok(())
 }
 
 fn publish(report: &GoldReport) -> Result<()> {
+    let started = Instant::now();
+    info!(
+        event = "gold_postgres_publish_started",
+        publication = report.publication,
+        gold_run_id = report.gold_run_id,
+        expected_rows = report.gold_rows
+    );
     let url =
         std::env::var("DATABASE_URL").context("DATABASE_URL is required for --publish-postgres")?;
     let mut client = Client::connect(&url, NoTls).context("connecting to PostgreSQL")?;
@@ -343,6 +415,8 @@ fn publish(report: &GoldReport) -> Result<()> {
     let reader = ParquetRecordBatchReaderBuilder::try_new(File::open(path)?)?.build()?;
     let insert=tx.prepare("INSERT INTO gold.fato_estabelecimentos_ativos(publication,uf,municipio_rfb,codigo_ibge7,status_mapeamento_municipio,cnae_principal,cnae_divisao,cnae_secao,natureza_juridica,quantidade_estabelecimentos,dimensao_cnae_versao,mapeamento_municipio_versao,silver_run_id,gold_run_id) VALUES ($1,$2,$3,NULL,'pendente',$4,NULL,NULL,$5,$6,'unavailable',NULL,$7,$8) ON CONFLICT DO NOTHING")?;
     let mut inserted = 0u64;
+    let mut processed_rows = 0u64;
+    let mut next_progress = 10_000u64;
     for batch in reader {
         let batch = batch?;
         for i in 0..batch.num_rows() {
@@ -377,6 +451,17 @@ fn publish(report: &GoldReport) -> Result<()> {
                 ],
             )?;
         }
+        processed_rows += batch.num_rows() as u64;
+        if processed_rows >= next_progress {
+            info!(
+                event = "gold_postgres_publish_progress",
+                publication = report.publication,
+                gold_run_id = report.gold_run_id,
+                rows_processed = processed_rows,
+                rows_inserted = inserted
+            );
+            next_progress = (processed_rows / 10_000 + 1) * 10_000;
+        }
     }
     if inserted != report.gold_rows {
         bail!(
@@ -387,6 +472,14 @@ fn publish(report: &GoldReport) -> Result<()> {
     tx.execute("INSERT INTO gold.run_metadata(gold_run_id,publication,silver_run_id,code_version,schema_version,row_count,manifest_sha256,status,source,universe) VALUES($1,$2,$3,'0.1.0',$4,$5,$6,'published',$7,$8) ON CONFLICT(gold_run_id) DO NOTHING",&[&report.gold_run_id,&report.publication,&report.silver_run_id,&GOLD_SCHEMA_VERSION,&(report.gold_rows as i64),&report.manifest_sha256,&report.source,&report.universe])?;
     tx.execute("INSERT INTO gold.dataset_publication(dataset,publication,gold_run_id,source,universe) VALUES('cnpj_active_establishments',$1,$2,$3,$4) ON CONFLICT(dataset,publication) DO UPDATE SET gold_run_id=EXCLUDED.gold_run_id,published_at=now(),source=EXCLUDED.source,universe=EXCLUDED.universe",&[&report.publication,&report.gold_run_id,&report.source,&report.universe])?;
     tx.commit()?;
+    info!(
+        event = "gold_postgres_publish_completed",
+        publication = report.publication,
+        gold_run_id = report.gold_run_id,
+        rows_processed = processed_rows,
+        rows_inserted = inserted,
+        elapsed_ms = started.elapsed().as_millis() as u64
+    );
     Ok(())
 }
 
