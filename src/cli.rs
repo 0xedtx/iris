@@ -12,7 +12,7 @@ use crate::{
 #[derive(Debug, Parser)]
 #[command(
     name = "iris",
-    about = "Aquisição verificável de dados do CNPJ para o Observatório Regional"
+    about = "Pipeline de dados e API de consulta do Observatório Íris"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -22,9 +22,49 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 enum RootCommand {
     Cnpj(CnpjArgs),
+    Caged(CagedArgs),
+    Api(ApiArgs),
     Silver(SilverArgs),
     Gold(GoldArgs),
     Compare(CompareArgs),
+}
+
+#[derive(Debug, Args)]
+struct ApiArgs {
+    #[command(subcommand)]
+    command: ApiCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum ApiCommand {
+    Serve,
+}
+
+#[derive(Debug, Args)]
+struct CagedArgs {
+    #[command(subcommand)]
+    command: CagedCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum CagedCommand {
+    Ingest(CagedIngestOptions),
+}
+
+#[derive(Debug, Args)]
+struct CagedIngestOptions {
+    #[arg(long)]
+    competencia: String,
+    #[arg(long)]
+    arquivo: PathBuf,
+    #[arg(long)]
+    source_url: String,
+    #[arg(long, value_enum)]
+    tipo: crate::services::caged::ArtifactKind,
+    #[arg(long)]
+    layout_version: Option<String>,
+    #[arg(long)]
+    lake: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -166,6 +206,26 @@ struct DownloadOptions {
 
 pub fn run(cli: Cli) -> Result<()> {
     match cli.command {
+        RootCommand::Caged(args) => match args.command {
+            CagedCommand::Ingest(options) => {
+                let lake = options
+                    .lake
+                    .or_else(|| std::env::var_os("LAKE_ROOT").map(PathBuf::from))
+                    .unwrap_or_else(|| PathBuf::from("./lake"));
+                ensure_lake_root(&lake)?;
+                crate::services::caged::ingest(
+                    &lake,
+                    &options.competencia,
+                    &options.arquivo,
+                    &options.source_url,
+                    options.tipo,
+                    options.layout_version.as_deref(),
+                )
+            }
+        },
+        RootCommand::Api(args) => match args.command {
+            ApiCommand::Serve => crate::api::serve(),
+        },
         RootCommand::Cnpj(args) => match args.command {
             CnpjCommand::Discover(options) => {
                 let (settings, layout) = prepare(options)?;

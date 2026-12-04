@@ -5,3 +5,7 @@
 cargo.lock
 *.sqlite-wal
 *.sqlite-shm
+.codex
+.claude
+.agents
+lake
