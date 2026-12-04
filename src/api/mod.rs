@@ -34,6 +34,8 @@ pub fn serve() -> Result<()> {
     };
     let router = Router::new()
         .route("/healthz", get(handlers::health))
+        .route("/docs", get(handlers::docs))
+        .route("/openapi.yaml", get(handlers::openapi))
         .route(
             "/api/v1/publications/active",
             get(handlers::active_publication),

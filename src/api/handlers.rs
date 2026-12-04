@@ -19,7 +19,20 @@ use super::{
 use axum::{
     Json,
     extract::{Query, State, rejection::QueryRejection},
+    http::header,
+    response::{Html, IntoResponse},
 };
+
+pub(super) async fn docs() -> Html<&'static str> {
+    Html(include_str!("docs.html"))
+}
+
+pub(super) async fn openapi() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "application/yaml; charset=utf-8")],
+        include_str!("../../openapi.yaml"),
+    )
+}
 
 pub(super) async fn health(
     State(state): State<AppState>,
