@@ -270,7 +270,14 @@ pub fn run(publication: &str, lake: &Path, transform_version: &str) -> Result<()
             }
             let natureza = record.get(COMPANY_NATUREZA_INDEX).unwrap_or("");
             let porte = record.get(COMPANY_PORTE_INDEX).unwrap_or("");
-            let inserted = insert.execute(params![basic,natureza,porte,file_name(path),sha,idx as u64+1])?;
+            let inserted = insert.execute(params![
+                basic,
+                natureza,
+                porte,
+                file_name(path),
+                sha,
+                idx as u64 + 1
+            ])?;
             if inserted > 0 {
                 matched.insert(basic.to_owned());
             }
