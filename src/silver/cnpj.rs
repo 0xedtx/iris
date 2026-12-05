@@ -240,6 +240,8 @@ pub fn run(publication: &str, lake: &Path, transform_version: &str) -> Result<()
             .has_headers(false)
             .flexible(true)
             .from_reader(decoder);
+        let transaction = roots_db.unchecked_transaction()?;
+        let mut insert = transaction.prepare_cached("INSERT OR IGNORE INTO roots (cnpj,natureza,porte,source_file,source_sha256,source_record) VALUES (?1,?2,?3,?4,?5,?6)")?;
         for (idx, record) in reader.records().enumerate() {
             records_processed += 1;
             if records_processed.is_multiple_of(PROGRESS_INTERVAL) {
@@ -268,11 +270,20 @@ pub fn run(publication: &str, lake: &Path, transform_version: &str) -> Result<()
             }
             let natureza = record.get(COMPANY_NATUREZA_INDEX).unwrap_or("");
             let porte = record.get(COMPANY_PORTE_INDEX).unwrap_or("");
-            let inserted = roots_db.execute("INSERT OR IGNORE INTO roots (cnpj,natureza,porte,source_file,source_sha256,source_record) VALUES (?1,?2,?3,?4,?5,?6)", params![basic,natureza,porte,file_name(path),sha,idx as u64+1])?;
+            let inserted = insert.execute(params![
+                basic,
+                natureza,
+                porte,
+                file_name(path),
+                sha,
+                idx as u64 + 1
+            ])?;
             if inserted > 0 {
                 matched.insert(basic.to_owned());
             }
         }
+        drop(insert);
+        transaction.commit()?;
         report.input_files += 1;
         info!(
             event = "silver_cnpj_file_completed",

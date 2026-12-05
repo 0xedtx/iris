@@ -166,6 +166,9 @@ pub fn run(
             let cnae = string_col(&batch, col("cnae_principal")?)?;
             let nature = string_col(&batch, col("natureza_juridica")?)?;
             let tx = work.unchecked_transaction()?;
+            let mut lookup = tx.prepare_cached("SELECT uf,municipio_rfb,cnae_principal,natureza_juridica FROM establishment WHERE cnpj14=?1")?;
+            let mut insert =
+                tx.prepare_cached("INSERT INTO establishment VALUES (?1,?2,?3,?4,?5)")?;
             for i in 0..batch.num_rows() {
                 if status.value(i) != "02" {
                     continue;
@@ -181,18 +184,19 @@ pub fn run(
                     cnae.value(i),
                     nature.value(i),
                 );
-                let existing:Option<(String,String,String,String)>=tx.query_row("SELECT uf,municipio_rfb,cnae_principal,natureza_juridica FROM establishment WHERE cnpj14=?1",[key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
+                let existing: Option<(String, String, String, String)> = lookup
+                    .query_row([key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                    .optional()?;
                 if let Some(old) = existing {
                     if old != (vals.0.into(), vals.1.into(), vals.2.into(), vals.3.into()) {
                         bail!("conflicting duplicate CNPJ14 {key}")
                     }
                 } else {
-                    tx.execute(
-                        "INSERT INTO establishment VALUES (?1,?2,?3,?4,?5)",
-                        params![key, vals.0, vals.1, vals.2, vals.3],
-                    )?;
+                    insert.execute(params![key, vals.0, vals.1, vals.2, vals.3])?;
                 }
             }
+            drop(lookup);
+            drop(insert);
             tx.commit()?;
             let file_rows = silver_rows - silver_rows_before;
             if file_rows >= next_file_progress {
